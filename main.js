@@ -260,6 +260,28 @@ const { autoUpdater } = require('electron-updater');
 const log = require('./logger');
 autoUpdater.logger = log;
 
+// Route console output to electron-log in production so errors are never lost
+if (process.env.NODE_ENV !== 'test') {
+  Object.assign(console, log.functions);
+}
+
+// Global crash and unhandled error handlers so crash reasons are always logged
+process.on('uncaughtException', (err) => {
+  log.error('[Crash] Uncaught Exception:', err && err.stack ? err.stack : err);
+});
+
+process.on('unhandledRejection', (reason) => {
+  log.error('[Crash] Unhandled Rejection:', reason && reason.stack ? reason.stack : reason);
+});
+
+app.on('render-process-gone', (_event, _webContents, details) => {
+  log.error('[Crash] Renderer process gone:', JSON.stringify(details));
+});
+
+app.on('child-process-gone', (_event, details) => {
+  log.error('[Crash] Child process gone:', JSON.stringify(details));
+});
+
 let mainWindow = null;
 let activityWindow = null;
 let isPopupReady = false;
@@ -3142,23 +3164,28 @@ if (gotTheLock) {
 
     log.info(`Installed version: ${app.getVersion()}`);
 
+    let isUpdateInProgress = false;
+
     autoUpdater.on("checking-for-update", () => {
       log.info(`Checking for update. Current version: ${app.getVersion()}`);
     });
     // ---- Auto-update setup ----
 
     autoUpdater.on("update-available", (info) => {
+      isUpdateInProgress = true;
       log.info(`[AutoUpdate] Update available: ${info.version}`);
       log.info(`Installed: ${app.getVersion()}`);
       log.info(`GitHub: ${info.version}`);
     });
 
     autoUpdater.on('update-not-available', () => {
+      isUpdateInProgress = false;
       log.info('[AutoUpdate] No update available.');
     });
 
     autoUpdater.on('error', (err) => {
-      log.error('[AutoUpdate] Error:', err);
+      isUpdateInProgress = false;
+      log.error('[AutoUpdate] Error:', err && err.stack ? err.stack : err);
     });
 
     autoUpdater.on('download-progress', (progress) => {
@@ -3198,19 +3225,29 @@ if (gotTheLock) {
         log.error('[AutoUpdate] Error during pre-update session flush:', flushErr);
       }
 
-      // Closes the app cleanly and launches the new installer
-      autoUpdater.quitAndInstall(false, true);
+      // Closes the app cleanly and launches the new installer silently
+      autoUpdater.quitAndInstall(true, true);
     });
 
     try {
       await autoUpdater.checkForUpdatesAndNotify();
     } catch (err) {
-      log.error("[AutoUpdate] Initial check failed:", err);
+      isUpdateInProgress = false;
+      log.error("[AutoUpdate] Initial check failed:", err && err.stack ? err.stack : err);
     }
 
     // Re-check every 4 hours in the background
-    setInterval(() => {
-      autoUpdater.checkForUpdatesAndNotify();
+    setInterval(async () => {
+      if (isUpdateInProgress) {
+        log.info('[AutoUpdate] Skipping scheduled check; update already in progress.');
+        return;
+      }
+      try {
+        await autoUpdater.checkForUpdatesAndNotify();
+      } catch (err) {
+        isUpdateInProgress = false;
+        log.error('[AutoUpdate] Scheduled check failed:', err && err.stack ? err.stack : err);
+      }
     }, 4 * 60 * 60 * 1000);
 
     // Handle system suspend/resume

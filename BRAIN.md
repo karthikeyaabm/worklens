@@ -1174,7 +1174,11 @@ WorkLens Watchdog (Hidden PowerShell / VBS)
     *   When an auto-update or manual setup runs, `customInit` executes `taskkill /F /IM WorkLens.exe /T` and terminates `wscript.exe` / `worklens-watchdog.ps1` before extraction begins. This guarantees zero file-lock errors on `$INSTDIR` binaries (`WorkLens.exe`, DLLs, resources) during in-place upgrades.
 *   **Clean Session Flush without Intercepting Exit (`main.js`):**
     *   When `update-downloaded` triggers, WorkLens flushes all pending closed sessions synchronously, sets `isQuitting = true` and `finalSyncDone = true`, stops input/location hooks, and notifies watchdog with `{ intentionalShutdown: true, reason: 'auto-update' }`.
-    *   Because `finalSyncDone` is already `true`, the subsequent `before-quit` event does NOT call `event.preventDefault()`, allowing Electron to terminate instantaneously when `autoUpdater.quitAndInstall()` takes control.
+    *   Because `finalSyncDone` is already `true`, the subsequent `before-quit` event does NOT call `event.preventDefault()`, allowing Electron to terminate instantaneously when `autoUpdater.quitAndInstall(true, true)` runs silently and relaunches the updated app.
+    *   An `isUpdateInProgress` guard and `try/catch` around the 4-hour `checkForUpdatesAndNotify()` interval prevent overlapping update checks or unhandled rejections.
+*   **Global Crash & Console Logging (`main.js`):**
+    *   In non-test environments (`NODE_ENV !== 'test'`), `console` methods are routed to `electron-log` (`Object.assign(console, log.functions)`) so production errors are persisted to `%APPDATA%\WorkLens\logs\worklens-YYYY-MM-DD.log`.
+    *   `uncaughtException`, `unhandledRejection`, `render-process-gone`, and `child-process-gone` handlers log full stack traces/details before exit.
 *   **Watchdog Installer Awareness (`Test-IsInstallerRunning`):**
     *   Both PowerShell and Node.js watchdog monitors actively inspect the process table for active `WorkLens-Setup*.exe` or `installer.exe` processes.
     *   If an installer is detected, the watchdog enters a 10-second pause and skips recovery restarts, preventing premature app respawns while NSIS is in the middle of extracting new files.

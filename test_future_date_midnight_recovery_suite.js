@@ -322,8 +322,8 @@ app.whenReady().then(async () => {
       appName: 'GlitchApp',
       windowTitle: 'Glitch',
       status: 'active',
-      startTime: '2026-11-20T09:00:00', // Future date
-      end_time: '2026-11-20T10:00:00',
+      startTime: '2099-11-20T09:00:00', // Future date
+      end_time: '2099-11-20T10:00:00',
       duration: 3600,
       closed: true,
       synced: false

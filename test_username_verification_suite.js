@@ -89,7 +89,7 @@ async function runSuite() {
   console.log('\n[2] Backend API Verification & Source-of-Truth Logic:');
 
   await runAsyncTest('2.1 Valid admin-assigned username successfully resolves via Redmine API', async () => {
-    const validUsername = 'karthikeya.kondavath';
+    const validUsername = 'karthikeya.k';
     const response = await redmineClient.get('/today_timesheet.json', { user_id: validUsername });
     assert.ok(response && response.user, 'API should return user object for valid username');
     assert.strictEqual(typeof response.user.id, 'number', 'user.id must be a number');
