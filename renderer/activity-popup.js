@@ -1682,7 +1682,19 @@ function renderHistoryView(rawData) {
     } else if (d.yellowDuration !== undefined && Number(d.yellowDuration) > 0) {
       rSec = Number(d.yellowDuration);
     }
-    return sum + rSec;
+
+    // Exclude Holiday and Leave hours from Last 7 / Last 30 Days total time
+    const cats = (Array.isArray(d.redmineCategories) && d.redmineCategories.length > 0)
+      ? d.redmineCategories
+      : (Array.isArray(d.yellowCategories) ? d.yellowCategories : []);
+    const excludedSeconds = cats.reduce((exSum, cat) => {
+      if (cat && (cat.name === 'Leave' || cat.name === 'Holiday')) {
+        return exSum + (Number(cat.seconds) || (Number(cat.hours) * 3600) || 0);
+      }
+      return exSum;
+    }, 0);
+
+    return sum + Math.max(0, rSec - excludedSeconds);
   }, 0);
 
   if (targetTotalTimeEl) {

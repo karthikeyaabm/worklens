@@ -166,7 +166,7 @@ class TeamsActivityTracker {
   detectTeamsCallOrMeeting(winInfo) {
     const micActive = this.isMicrophoneInUse();
     const webcamActive = this.isWebcamInUse();
-    const title = winInfo ? (winInfo.title || '').trim() : '';
+    const title = this.isTeamsWindow(winInfo) ? (winInfo.title || '').trim() : '';
 
     const isMeetingTitle = this.isTeamsMeetingWindowTitle(title);
     const isCallTitle = this.isTeamsCallWindowTitle(title);

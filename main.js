@@ -425,6 +425,20 @@ function showAndFocusWindow() {
   }
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (mainWindow.isMinimized()) mainWindow.restore();
+    if (mainWindow.webContents.isCrashed() || (!mainWindow.webContents.getURL() && !mainWindow.webContents.isLoading())) {
+      mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'))
+        .catch(err => log.error('[Widget] Reload failed:', err));
+    }
+    const bounds = mainWindow.getBounds();
+    const visible = screen.getAllDisplays().some(({ workArea: area }) =>
+      Math.min(bounds.x + bounds.width, area.x + area.width) - Math.max(bounds.x, area.x) >= 32 &&
+      Math.min(bounds.y + bounds.height, area.y + area.height) - Math.max(bounds.y, area.y) >= 24
+    );
+    if (!visible) {
+      const area = screen.getPrimaryDisplay().workArea;
+      mainWindow.setPosition(area.x + Math.max(0, area.width - bounds.width - 20),
+        area.y + Math.max(0, area.height - bounds.height - 20));
+    }
     if (!mainWindow.isVisible()) mainWindow.show();
     mainWindow.focus();
     mainWindow.setAlwaysOnTop(true, 'screen-saver');
@@ -484,7 +498,7 @@ workingHoursController.init({
       if (!isUserVerified()) {
         tray.setToolTip('WorkLens (Verification Required)');
       } else if (!statusResult.permitted) {
-        tray.setToolTip(WorkLens ());
+        tray.setToolTip(`WorkLens (${statusResult.displayStatus})`);
       } else {
         tray.setToolTip('WorkLens');
       }
@@ -1310,7 +1324,11 @@ function closeCurrentSession(endTime = new Date()) {
 }
 
 // Main tracking tick
+let tickRunning = false;
 async function trackTick() {
+  if (tickRunning || isQuitting) return;
+  tickRunning = true;
+  const interval = trackingInterval;
   try {
     if (!workingHoursController.canTrackNow()) {
       if (currentRecord) {
@@ -1490,10 +1508,13 @@ async function trackTick() {
     }
 
     // Reuse now from tick start
+    if (interval !== trackingInterval || isQuitting) return;
     startOrContinueCurrentSession(currentApp, currentTitle, newStatus, now, antiAfkReason, activityType);
   } catch (err) {
     storageHealth.recordActivityCollection(false);
     console.error('Error in activity tracking tick:', err);
+  } finally {
+    tickRunning = false;
   }
 }
 
@@ -1721,7 +1742,8 @@ function createWindow() {
     }
   });
 
-  mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'))
+    .catch(err => log.error('[Widget] Load failed:', err));
 
   //mainWindow.webContents.openDevTools();
 
@@ -1756,7 +1778,10 @@ function startInactivityCheck() {
       console.log(`[Inactivity Nudge] Idle check: current idle time = ${idleTime}s, threshold = ${INACTIVITY_THRESHOLD_SECONDS}s, popupShown = ${inactivityPopupShown}`);
       if (idleTime >= INACTIVITY_THRESHOLD_SECONDS) {
         try {
-          const winInfo = await getActiveWindowInfo();
+          const winInfo = await getActiveWindowInfo().catch(err => {
+            console.warn('[Inactivity Nudge] Window lookup failed:', err.message);
+            return null; // Still evaluate background Teams device signals.
+          });
           const isTeams = isTeamsWindow(winInfo);
           const teamsEval = teamsTracker.evaluate({
             isTeamsForeground: isTeams,
@@ -1773,7 +1798,7 @@ function startInactivityCheck() {
             return;
           }
 
-          if (isTeams && teamsEval.effectiveIdleTime < INACTIVITY_THRESHOLD_SECONDS) {
+          if (teamsEval.effectiveIdleTime < INACTIVITY_THRESHOLD_SECONDS) {
             inactivityPopupShown = false;
             if (inactivityPopup) {
               inactivityPopup.close();
@@ -3041,6 +3066,14 @@ function createTray() {
 }
 
 if (gotTheLock) {
+  let uiReady = false;
+  let pendingOpen = false;
+  app.on('second-instance', () => {
+    if (isQuitting) return;
+    if (uiReady) showAndFocusWindow();
+    else pendingOpen = true;
+  });
+
   // App Lifecycle
   app.whenReady().then(async () => {
     // Close any orphaned sessions from previous runs and reconcile midnight boundaries
@@ -3115,12 +3148,22 @@ if (gotTheLock) {
       isUserResolved = true;
       saveStoredUserProfile(verified.username, verified.userId, verified.employeeName);
       console.log(`[Startup] Recovered verified user identity for "${activeUsername}": ID ${cachedUserId}`);
+    }
+    uiReady = true;
+    if (verified) createWindow();
+    else createRegistrationWindow();
+    createTray();
+    if (pendingOpen) showAndFocusWindow();
 
+    if (verified) {
       // 2. Start PC location service and allow brief warm-up
-      locationService.initLocationService();
       try {
+        locationService.initLocationService();
         await locationService.waitForInitialLocation(2000);
-      } catch (_) {}
+      } catch (err) {
+        log.error('[Startup] Location initialization failed:', err);
+      }
+      if (isQuitting) return;
 
       // 2b. Start tracking services for verified user if permitted by schedule
       if (workingHoursController.canTrackNow()) {
@@ -3137,13 +3180,6 @@ if (gotTheLock) {
 
       // Pre-cache common system icons
       preCacheCommonIcons();
-
-      createWindow();
-      createTray();
-    } else {
-      console.log('[Startup] First launch detected: No verified administrator username. Showing verification screen.');
-      createTray();
-      createRegistrationWindow();
     }
 
     app.on('activate', () => {
@@ -3151,14 +3187,6 @@ if (gotTheLock) {
         showRegistrationWindow();
       } else if (BrowserWindow.getAllWindows().length === 0) {
         createWindow();
-      }
-    });
-
-    app.on('second-instance', () => {
-      if (!isUserVerified()) {
-        showRegistrationWindow();
-      } else {
-        showAndFocusWindow();
       }
     });
 
@@ -3263,7 +3291,6 @@ if (gotTheLock) {
       if (workingHoursController.canTrackNow()) {
         lastTickTimestamp = Date.now();
         startTrackingServices();
-        trackTick();
       } else {
         stopTrackingServices();
       }

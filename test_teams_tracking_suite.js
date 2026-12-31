@@ -288,6 +288,18 @@ console.log('\n================ RUNNING WORKLENS TEAMS ACTIVITY TRACKING SUITE =
   assert(detection.isCall === false, '11. Empty Teams window title is NOT detected as call');
 }
 
+// A document title alone cannot establish a Teams call.
+{
+  const tracker = new TeamsActivityTracker();
+  tracker.setDeviceStatusOverride({ microphone: false, webcam: false });
+  const winInfo = { owner: { name: 'Notepad' }, title: 'Meeting notes - call summary' };
+  const result = tracker.evaluate({ winInfo, isTeamsForeground: false, osIdleTimeSeconds: 301 });
+  assert(!result.isAnyActive && !result.suppressPopup, 'Non-Teams document does not suppress idle popup');
+  tracker.setDeviceStatusOverride({ microphone: true, webcam: false });
+  const background = tracker.evaluate({ winInfo, isTeamsForeground: false, osIdleTimeSeconds: 301 });
+  assert(background.isCallActive && background.suppressPopup, 'Background Teams mic still suppresses popup');
+}
+
 console.log('\n================ TEST SUMMARY ================');
 console.log(`  Total: ${totalTests}`);
 console.log(`  Passed: ${passedTests}`);
